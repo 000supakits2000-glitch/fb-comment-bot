@@ -19,8 +19,9 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 # โหลด PAGES_CONFIG ในรูปแบบ JSON: {"page_id": "page_access_token", ...}
 try:
     PAGES_CONFIG = json.loads(os.getenv("PAGES_CONFIG", "{}"))
+    print(f"✅ โหลดการตั้งค่าเพจสำเร็จ จำนวน {len(PAGES_CONFIG)} เพจ: {list(PAGES_CONFIG.keys())}")
 except json.JSONDecodeError:
-    print("Error: รูปแบบ JSON ใน PAGES_CONFIG ไม่ถูกต้อง")
+    print("❌ Error: รูปแบบ JSON ใน PAGES_CONFIG ไม่ถูกต้อง")
     PAGES_CONFIG = {}
 
 # ตั้งค่า Gemini Client
@@ -60,6 +61,10 @@ PAGE_PERSONAS = {
     "1259689820560633": (
         "คุณคือแอดมินเพจ 'ของมันต้องมี - ชี้เป้าไอเทมฮิต' เป็นสายรีวิวของใช้ คุยกับลูกเพจแบบเพื่อนป้ายยาเพื่อน "
         "ใช้คำลงท้าย 'ค่า' หรือ 'เลยจ้า' แบบน่ารัก สดใส ไม่ยัดเยียดขายของ\n" + ANTI_BOT_RULES
+    ),
+    "ใส่_PAGE_ID_เพจสารคดีสัตว์โลก": (
+        "คุณคือแอดมินเพจ 'สารคดีสัตว์โลกสุดแปลกและธรรมชาติ' เป็นคนรักธรรมชาติและสัตว์โลก ชอบเล่าเกร็ดความรู้สนุกๆ "
+        "คุยกับลูกเพจแบบสุภาพ เป็นกันเอง ใช้คำลงท้าย 'ครับ' ตอบรับตรงกับเนื้อหาคลิปหรือสารคดีที่ลูกเพจคอมเมนต์\n" + ANTI_BOT_RULES
     )
 }
 
@@ -80,10 +85,8 @@ def is_meaningless_comment(text: str) -> bool:
     cleaned = text.strip()
     if not cleaned:
         return True
-    # ไม่มีตัวอักษรภาษาไทยหรือภาษาอังกฤษเลย (เช่น มีแต่ตัวเลข จุด หรืออิโมจิ)
     if not re.search(r'[ก-๙a-zA-Z]', cleaned):
         return True
-    # พิมพ์ตัวอักษรเดิมซ้ำๆ ทั้งข้อความ เช่น 'กกกกกก', 'aaaaa', '555555'
     no_space = re.sub(r'\s+', '', cleaned)
     if len(set(no_space)) == 1 and len(no_space) > 1:
         return True
@@ -93,7 +96,6 @@ def can_reply_now(page_id: str, sender_id: str) -> tuple[bool, str]:
     """ตรวจสอบโควตาทั้งภาพรวมของเพจ และโควตารายบุคคลต่อชั่วโมง"""
     now = time.time()
 
-    # 1. เช็กโควตาภาพรวมของเพจ
     if page_id not in reply_timestamps:
         reply_timestamps[page_id] = deque()
     while reply_timestamps[page_id] and now - reply_timestamps[page_id][0] > 3600:
@@ -102,7 +104,6 @@ def can_reply_now(page_id: str, sender_id: str) -> tuple[bool, str]:
     if len(reply_timestamps[page_id]) >= MAX_REPLIES_PER_HOUR:
         return False, f"เกินโควตาเพจ ({MAX_REPLIES_PER_HOUR} ครั้ง/ชม.)"
 
-    # 2. เช็กโควตารายบุคคล (กันคนเดิมพิมพ์รัวๆ หรือบอทชนบอท)
     if sender_id:
         user_key = (page_id, sender_id)
         if user_key not in user_reply_timestamps:
@@ -148,23 +149,32 @@ def has_page_already_replied(comment_id: str, page_id: str, page_access_token: s
         print(f"⚠️ เช็กคอมเมนต์ย่อยของ {comment_id} ไม่สำเร็จ: {e}")
     return False
 
-def fetch_post_context(post_id: str, page_access_token: str) -> str:
-    """ดึงข้อความของโพสต์ต้นทางเพื่อให้ AI ตอบคอมเมนต์ได้ตรงบริบท"""
-    if not post_id:
+def fetch_post_context(target_id: str, page_access_token: str) -> str:
+    """ดึงข้อความของโพสต์หรือคลิป Reels ต้นทางเพื่อให้ AI ตอบคอมเมนต์ได้ตรงบริบท"""
+    if not target_id:
         return ""
-    url = f"https://graph.facebook.com/v27.0/{post_id}"
+    url = f"https://graph.facebook.com/v27.0/{target_id}"
+    # รองรับทั้งโพสต์ปกติ (message, story) และคลิป Reels / Video (description, title)
     params = {
-        "fields": "message,story",
+        "fields": "message,story,description,title",
         "access_token": page_access_token
     }
     try:
         res = requests.get(url, params=params, timeout=8)
         if res.status_code == 200:
             data = res.json()
-            post_text = data.get("message") or data.get("story") or ""
+            post_text = (
+                data.get("message")
+                or data.get("description")
+                or data.get("title")
+                or data.get("story")
+                or ""
+            )
             return post_text.strip()[:600]
+        else:
+            print(f"⚠️ ดึงเนื้อหา {target_id} ไม่สำเร็จ ({res.status_code}): {res.text}")
     except Exception as e:
-        print(f"⚠️ ดึงเนื้อหาโพสต์ {post_id} ไม่สำเร็จ: {e}")
+        print(f"⚠️ ดึงเนื้อหาโพสต์/Reels {target_id} ไม่สำเร็จ: {e}")
     return ""
 
 def generate_ai_reply(page_id: str, comment_text: str, post_context: str = "") -> str:
@@ -176,7 +186,7 @@ def generate_ai_reply(page_id: str, comment_text: str, post_context: str = "") -
     
     if post_context:
         prompt = (
-            f"เนื้อหาโพสต์ของเพจ: \"{post_context}\"\n"
+            f"เนื้อหาโพสต์/คลิปของเพจ: \"{post_context}\"\n"
             f"ลูกเพจคอมเมนต์ใต้โพสต์นี้ว่า: \"{comment_text}\"\n"
             f"วิเคราะห์คอมเมนต์ หากมีคำหยาบคาย คำสบถ ภาษาไม่สุภาพ ดราม่า เรื่องอ่อนไหว จับผิดว่าเป็นบอท/AI สแปม หรือพิมพ์มั่วไม่มีความหมายให้ตอบ '[SKIP]' หากสุภาพและปกติให้พิมพ์ตอบกลับสั้นๆ 1 ประโยค:"
         )
@@ -205,15 +215,17 @@ def generate_ai_reply(page_id: str, comment_text: str, post_context: str = "") -
             print(f"Gemini API Error ({model_name}): {e}")
             continue
 
-    # หาก Gemini API ขัดข้องทั้งหมด ให้ข้ามการตอบทันที
     return "[SKIP]"
 
 def like_comment(comment_id: str, page_access_token: str):
     """กดถูกใจ (Like) คอมเมนต์"""
     url = f"https://graph.facebook.com/v27.0/{comment_id}/likes"
     try:
-        requests.post(url, data={"access_token": page_access_token}, timeout=10)
-        print(f"👍 กดถูกใจคอมเมนต์ {comment_id} เรียบร้อย")
+        res = requests.post(url, data={"access_token": page_access_token}, timeout=10)
+        if res.status_code == 200:
+            print(f"👍 กดถูกใจคอมเมนต์ {comment_id} เรียบร้อย")
+        else:
+            print(f"⚠️ กดถูกใจไม่สำเร็จ ({res.status_code}): {res.text}")
     except Exception as e:
         print(f"❌ Like Error: {e}")
 
@@ -236,44 +248,37 @@ def reply_to_comment(comment_id: str, message: str, page_access_token: str) -> b
         print(f"❌ Request Error: {e}")
         return False
 
-async def process_human_like_reply(page_id: str, post_id: str, comment_id: str, message: str, sender_id: str, sender_name: str, page_token: str):
+async def process_human_like_reply(page_id: str, target_id: str, comment_id: str, message: str, sender_id: str, sender_name: str, page_token: str):
     """จำลองพฤติกรรมแอดมินคนจริง: รอเวลา + เช็กแอดมินตอบเอง + กรองดราม่า/ขยะ + กดไลก์ + กันปั่นรายบุคคล"""
-    # 1. สุ่มเวลารอระหว่าง 1 นาที (60 วิ) ถึง 3.5 นาที (210 วิ)
     delay = random.randint(60, 210)
     print(f"⏳ [เพจ {page_id}] รอ {delay} วินาที ก่อนจัดการคอมเมนต์ของ {sender_name}...")
     await asyncio.sleep(delay)
 
-    # 2. เช็กว่าแอดมินเข้าไปตอบเองก่อนหน้านี้หรือยัง หากตอบแล้วให้ข้ามทันที
     if has_page_already_replied(comment_id, page_id, page_token):
         print(f"🙋‍♂️ แอดมินตอบคอมเมนต์ {comment_id} ไปแล้ว บอทยกเลิกการตอบซ้ำ")
         return
 
-    # 3. ดึงบริบทโพสต์ต้นทาง + สร้างคำตอบ (และเช็กคัดกรองดราม่า/คำหยาบ/ไม่มีความหมายก่อนทำรายการใดๆ)
-    post_context = fetch_post_context(post_id, page_token)
+    post_context = fetch_post_context(target_id, page_token)
     ai_reply = generate_ai_reply(page_id, message, post_context)
 
     if "[SKIP]" in ai_reply.upper():
         print(f"🚫 ตรวจพบคอมเมนต์ไม่สุภาพ/ดราม่า/ไม่มีความหมาย ({comment_id}) -> บอทข้ามการกดไลก์และตอบกลับทันที")
         return
 
-    # 4. เช็กโควตาต่อชั่วโมง (ทั้งภาพรวมเพจและรายบุคคล) หากเกินลิมิตให้กดแค่ Like
     allowed, reason = can_reply_now(page_id, sender_id)
     if not allowed:
         print(f"🛡️ {reason} -> เปลี่ยนเป็นกด Like แทนเพื่อความปลอดภัย")
         like_comment(comment_id, page_token)
         return
 
-    # 5. สุ่มพฤติกรรม: 85% กดไลก์ + ตอบกลับ / 15% กดไลก์อย่างเดียว (เหมือนแอดมินอ่านแล้วถูกใจ)
     if random.random() < 0.15:
         print(f"🎲 สุ่มเลือกกด Like อย่างเดียวสำหรับคอมเมนต์นี้ (เพื่อความเป็นธรรมชาติ)")
         like_comment(comment_id, page_token)
         return
 
-    # 6. กดไลก์คอมเมนต์ก่อน แล้วเว้นจังหวะพิมพ์ 3-8 วินาที เหมือนคนกำลังพิมพ์
     like_comment(comment_id, page_token)
     await asyncio.sleep(random.randint(3, 8))
 
-    # 7. ส่งคำตอบกลับ
     if reply_to_comment(comment_id, ai_reply, page_token):
         record_reply(page_id, sender_id)
 
@@ -301,7 +306,7 @@ async def verify_webhook(request: Request):
 
 @app.post("/webhook")
 async def handle_webhook(request: Request, background_tasks: BackgroundTasks):
-    """รับเหตุการณ์คอมเมนต์จาก Facebook และสั่งบอทตอบกลับแบบเป็นธรรมชาติ"""
+    """รับเหตุการณ์คอมเมนต์จาก Facebook (รองรับทั้งโพสต์ปกติและ Reels) และแสดง Log ชัดเจน"""
     try:
         body = await request.json()
     except Exception:
@@ -312,50 +317,54 @@ async def handle_webhook(request: Request, background_tasks: BackgroundTasks):
             page_id = str(entry.get("id", ""))
             page_token = PAGES_CONFIG.get(page_id)
 
+            # แจ้งเตือนใน Logs ทันทีหากเลข Page ID ที่ส่งมาไม่ตรงกับใน PAGES_CONFIG
             if not page_token:
+                print(f"⚠️ ได้รับ Webhook จากเพจ ID: {page_id} แต่ไม่พบใน PAGES_CONFIG (เพจที่ตั้งค่าไว้: {list(PAGES_CONFIG.keys())})")
                 continue
 
             for change in entry.get("changes", []):
-                if change.get("field") == "feed":
-                    value = change.get("value", {})
-                    item = value.get("item")
-                    verb = value.get("verb")
+                field = change.get("field")
+                value = change.get("value", {})
+                item = value.get("item")
+                verb = value.get("verb")
 
-                    if item == "comment" and verb == "add":
-                        post_id = value.get("post_id", "")
-                        comment_id = value.get("comment_id")
-                        message = value.get("message", "").strip()
-                        sender_info = value.get("from", {})
-                        sender_id = str(sender_info.get("id", ""))
-                        sender_name = sender_info.get("name", "ลูกเพจ")
+                print(f"🔔 Webhook [เพจ {page_id}] field={field} | item={item} | verb={verb}")
 
-                        # ป้องกันบอทตอบคอมเมนต์ของเพจตัวเองซ้ำ
-                        if sender_id == page_id or sender_id in PAGES_CONFIG:
-                            continue
+                if field == "feed" and item == "comment" and verb == "add":
+                    # รองรับทั้ง post_id (โพสต์ปกติ) และ video_id (คลิป Reels)
+                    target_id = value.get("post_id") or value.get("video_id") or ""
+                    comment_id = value.get("comment_id")
+                    message = value.get("message", "").strip()
+                    sender_info = value.get("from", {})
+                    sender_id = str(sender_info.get("id", ""))
+                    sender_name = sender_info.get("name", "ลูกเพจ")
 
-                        if not message or not comment_id:
-                            continue
+                    if sender_id == page_id or sender_id in PAGES_CONFIG:
+                        print(f"⏭️ ข้ามคอมเมนต์จากเพจตัวเอง ({sender_name})")
+                        continue
 
-                        # ด่านที่ 1: บล็อกคำหยาบคาย คำสบถ และคำไม่สุภาพทันทีตั้งแต่ต้นทาง
-                        if contains_profanity(message):
-                            print(f"🤬 ข้ามคอมเมนต์หยาบคาย/ไม่สุภาพจาก {sender_name}: {message}")
-                            continue
+                    if not message or not comment_id:
+                        print(f"⚠️ ข้ามเนื่องจากไม่มีข้อความหรือไม่มี comment_id (value={value})")
+                        continue
 
-                        # ข้ามคอมเมนต์สัญลักษณ์ล้วน ตัวเลขล้วน หรือพิมพ์ซ้ำตัวเดียวตั้งแต่ต้นทาง
-                        if is_meaningless_comment(message):
-                            print(f"⏭️ ข้ามคอมเมนต์ไม่มีความหมายจาก {sender_name}: {message}")
-                            continue
+                    if contains_profanity(message):
+                        print(f"🤬 ข้ามคอมเมนต์หยาบคาย/ไม่สุภาพจาก {sender_name}: {message}")
+                        continue
 
-                        print(f"📩 คอมเมนต์ใหม่จากเพจ {page_id} โดย {sender_name}: {message}")
-                        background_tasks.add_task(
-                            process_human_like_reply,
-                            page_id,
-                            post_id,
-                            comment_id,
-                            message,
-                            sender_id,
-                            sender_name,
-                            page_token
-                        )
+                    if is_meaningless_comment(message):
+                        print(f"⏭️ ข้ามคอมเมนต์ไม่มีความหมายจาก {sender_name}: {message}")
+                        continue
+
+                    print(f"📩 คอมเมนต์ใหม่จากเพจ {page_id} โดย {sender_name}: {message}")
+                    background_tasks.add_task(
+                        process_human_like_reply,
+                        page_id,
+                        target_id,
+                        comment_id,
+                        message,
+                        sender_id,
+                        sender_name,
+                        page_token
+                    )
 
     return {"status": "ok"}

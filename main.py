@@ -5,8 +5,13 @@ import time
 import random
 import asyncio
 import requests
+import hmac
+import hashlib
+from fastapi import FastAPI, Request, Response, BackgroundTasks, HTTPException, Header
+
+# ดึงค่า App Secret จาก Environment Variable บน Render
+FB_APP_SECRET = os.getenv("FB_APP_SECRET", "")
 from collections import deque
-from fastapi import FastAPI, Request, Response, BackgroundTasks
 from google import genai
 from google.genai import types
 
@@ -304,9 +309,38 @@ async def verify_webhook(request: Request):
     
     return Response(content="Verification failed", status_code=403)
 
+def verify_webhook_signature(payload: bytes, signature_header: str) -> bool:
+    """ตรวจสอบว่าข้อมูลมาจาก Meta (Facebook) จริงๆ หรือไม่"""
+    if not FB_APP_SECRET:
+        # ถ้ายังไม่ได้ตั้งค่า FB_APP_SECRET บน Render ให้ข้ามการตรวจไปก่อน (กันบอทพัง)
+        print("⚠️ คำเตือน: ยังไม่ได้ตั้งค่า FB_APP_SECRET บน Render")
+        return True
+
+    if not signature_header or not signature_header.startswith("sha256="):
+        return False
+
+    expected_signature = "sha256=" + hmac.new(
+        FB_APP_SECRET.encode("utf-8"),
+        payload,
+        hashlib.sha256
+    ).hexdigest()
+
+    # ใช้ compare_digest เพื่อป้องกัน Timing Attack
+    return hmac.compare_digest(expected_signature, signature_header)
+
 @app.post("/webhook")
 async def handle_webhook(request: Request, background_tasks: BackgroundTasks):
-    """รับเหตุการณ์คอมเมนต์จาก Facebook (รองรับทั้งโพสต์ปกติและ Reels) และแสดง Log ชัดเจน"""
+    """รับเหตุการณ์คอมเมนต์จาก Facebook (รองรับทั้งโพสต์ปกติและ Reels) และแสดง log ชัดเจน"""
+    # 1. อ่านข้อมูลดิบ (Raw bytes) และลายเซ็นจาก Meta
+    raw_body = await request.body()
+    signature = request.headers.get("X-Hub-Signature-256", "")
+
+    # 2. ตรวจสอบลายเซ็น X-Hub-Signature-256
+    if not verify_webhook_signature(raw_body, signature):
+        print("🚨 พบคำขอปลอม! ลายเซ็น X-Hub-Signature-256 ไม่ถูกต้อง")
+        raise HTTPException(status_code=403, detail="Invalid signature")
+
+    # 3. ถอดรหัส JSON เพื่อทำงานตามปกติ
     try:
         body = await request.json()
     except Exception:

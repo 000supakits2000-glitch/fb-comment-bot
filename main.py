@@ -159,10 +159,10 @@ def fetch_post_context(target_id: str, page_access_token: str) -> str:
     if not target_id:
         return ""
     url = f"https://graph.facebook.com/v27.0/{target_id}"
-    # รองรับทั้งโพสต์ปกติ (message, story) และคลิป Reels / Video (description, title)
+    # ใช้เฉพาะ message, story, description (ไม่มี title แล้ว)
     params = {
-        "fields": "message,story,description,title",
-        "access_token": page_access_token
+        "fields": "message,story,description",
+        "access_token": page_access_token,  # แก้จาก page_token เป็น page_access_token
     }
     try:
         res = requests.get(url, params=params, timeout=8)
@@ -171,15 +171,14 @@ def fetch_post_context(target_id: str, page_access_token: str) -> str:
             post_text = (
                 data.get("message")
                 or data.get("description")
-                or data.get("title")
                 or data.get("story")
                 or ""
             )
             return post_text.strip()[:600]
         else:
-            print(f"⚠️ ดึงเนื้อหา {target_id} ไม่สำเร็จ ({res.status_code}): {res.text}")
+            print(f"⚠️ ดึงเนื้อหา {target_id} ไม่สำเร็จ ({res.status_code}): {res.text}", flush=True)
     except Exception as e:
-        print(f"⚠️ ดึงเนื้อหาโพสต์/Reels {target_id} ไม่สำเร็จ: {e}")
+        print(f"⚠️ ดึงเนื้อหาโพสต์/Reels {target_id} ไม่สำเร็จ: {e}", flush=True)
     return ""
 
 def generate_ai_reply(page_id: str, comment_text: str, post_context: str = "") -> str:
@@ -255,37 +254,40 @@ def reply_to_comment(comment_id: str, message: str, page_access_token: str) -> b
 
 async def process_human_like_reply(page_id: str, target_id: str, comment_id: str, message: str, sender_id: str, sender_name: str, page_token: str):
     """จำลองพฤติกรรมแอดมินคนจริง: รอเวลา + เช็กแอดมินตอบเอง + กรองดราม่า/ขยะ + กดไลก์ + กันปั่นรายบุคคล"""
-    delay = random.randint(60, 210)
-    print(f"⏳ [เพจ {page_id}] รอ {delay} วินาที ก่อนจัดการคอมเมนต์ของ {sender_name}...")
-    await asyncio.sleep(delay)
+    try:
+        delay = random.randint(60, 210)
+        print(f"⏳ [เพจ {page_id}] รอ {delay} วินาที ก่อนจัดการคอมเมนต์ของ {sender_name}...", flush=True)
+        await asyncio.sleep(delay)
 
-    if has_page_already_replied(comment_id, page_id, page_token):
-        print(f"🙋‍♂️ แอดมินตอบคอมเมนต์ {comment_id} ไปแล้ว บอทยกเลิกการตอบซ้ำ")
-        return
+        if has_page_already_replied(comment_id, page_id, page_token):
+            print(f"🙋‍♂️ แอดมินตอบคอมเมนต์ {comment_id} ไปแล้ว บอทยกเลิกการตอบซ้ำ", flush=True)
+            return
 
-    post_context = fetch_post_context(target_id, page_token)
-    ai_reply = generate_ai_reply(page_id, message, post_context)
+        post_context = fetch_post_context(target_id, page_token)
+        ai_reply = generate_ai_reply(page_id, message, post_context)
 
-    if "[SKIP]" in ai_reply.upper():
-        print(f"🚫 ตรวจพบคอมเมนต์ไม่สุภาพ/ดราม่า/ไม่มีความหมาย ({comment_id}) -> บอทข้ามการกดไลก์และตอบกลับทันที")
-        return
+        if "[SKIP]" in ai_reply.upper():
+            print(f"🚫 ตรวจพบคอมเมนต์ไม่สุภาพ/ดราม่า/ไม่มีความหมาย ({comment_id}) -> บอทข้ามการกดไลก์และตอบกลับทันที", flush=True)
+            return
 
-    allowed, reason = can_reply_now(page_id, sender_id)
-    if not allowed:
-        print(f"🛡️ {reason} -> เปลี่ยนเป็นกด Like แทนเพื่อความปลอดภัย")
+        allowed, reason = can_reply_now(page_id, sender_id)
+        if not allowed:
+            print(f"🛡️ {reason} -> เปลี่ยนเป็นกด Like แทนเพื่อความปลอดภัย", flush=True)
+            like_comment(comment_id, page_token)
+            return
+
+        if random.random() < 0.15:
+            print(f"🎲 สุ่มเลือกกด Like อย่างเดียวสำหรับคอมเมนต์นี้ (เพื่อความเป็นธรรมชาติ)", flush=True)
+            like_comment(comment_id, page_token)
+            return
+
         like_comment(comment_id, page_token)
-        return
+        await asyncio.sleep(random.randint(3, 8))
 
-    if random.random() < 0.15:
-        print(f"🎲 สุ่มเลือกกด Like อย่างเดียวสำหรับคอมเมนต์นี้ (เพื่อความเป็นธรรมชาติ)")
-        like_comment(comment_id, page_token)
-        return
-
-    like_comment(comment_id, page_token)
-    await asyncio.sleep(random.randint(3, 8))
-
-    if reply_to_comment(comment_id, ai_reply, page_token):
-        record_reply(page_id, sender_id)
+        if reply_to_comment(comment_id, ai_reply, page_token):
+            record_reply(page_id, sender_id)
+    except Exception as e:
+        print(f"🔥 เกิด Error ใน process_human_like_reply ({comment_id}): {e}", flush=True)
 
 @app.get("/")
 async def health_check():

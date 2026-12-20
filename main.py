@@ -145,6 +145,28 @@ def send_fb_message(page_id: str, recipient_id: str, text: str):
     except Exception as e:
         print(f"FB Send Exception: {e}")
 
+def notify_admin(message: str):
+    token = os.getenv("LINE_CHANNEL_ACCESS_TOKEN")
+    user_id = os.getenv("LINE_USER_ID")
+    if not token or not user_id:
+        return
+    try:
+        res = requests.post(
+            "https://api.line.me/v2/bot/message/push",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {token}",
+            },
+            json={
+                "to": user_id,
+                "messages": [{"type": "text", "text": message}],
+            },
+            timeout=10,
+        )
+        print(f"LINE Notify Status: {res.status_code}")
+    except Exception as e:
+        print(f"LINE Notify Error: {e}")
+
 # ==========================================
 # 4. ตรรกะหลักในการประมวลผลข้อความ Inbox
 # ==========================================

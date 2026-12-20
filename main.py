@@ -205,7 +205,8 @@ def process_inbox_message(page_id: str, sender_id: str, user_text: str):
 กติกาการตอบเพื่อปิดการขาย:
 1. อ้างอิงข้อมูลสินค้าและราคาจากด้านบนเท่านั้น ห้ามแต่งราคาหรือส่วนลดเอง
 2. หากลูกค้าสนใจหรือถามราคา ให้แนะนำตัวเลือกที่เหมาะกับลูกค้าและปิดท้ายด้วยคำถามเบาๆ เพื่อช่วยตัดสินใจ (เช่น ต้องการรับเป็นแพ็กเกจไหน หรืออยากให้ช่วยเช็กอะไรเพิ่มเติม)
-3. หากลูกค้าถามนอกเหนือจากข้อมูลสินค้า หรือต้องการโอนเงิน/ส่งสลิป ให้แจ้งว่าจะส่งต่อให้แอดมินเข้ามาช่วยสรุปยอดและดูแลต่อ
+3. หากลูกค้าถามนอกเหนือจากข้อมูลสินค้า หรือต้องการโอนเงิน/ส่งสลิป/ทดลองใช้ ให้แจ้งว่าจะส่งต่อให้แอดมินเข้ามาช่วยดูแลต่อ และให้ใส่คำว่า [HANDOVER] ไว้ท้ายสุดของข้อความ
+4. ห้ามใช้เครื่องหมาย Markdown เช่น ** หรือ # ในคำตอบ
 """
 
     contents = []
@@ -222,18 +223,30 @@ def process_inbox_message(page_id: str, sender_id: str, user_text: str):
                 temperature=0.4,
             ),
         )
-        reply = (resp.text or "").strip()
+        reply = (resp.text or "").strip().replace("**", "")
+        need_handover = "[HANDOVER]" in reply
+        reply = reply.replace("[HANDOVER]", "").strip()
+
+        print(f"[STEP 3] AI reply: {reply}")
         if reply:
-            print(f"[STEP 3] AI reply: {reply}")
             send_fb_message(page_id, sender_id, reply)
             save_chat_message(page_id, sender_id, "model", reply)
+
+        if need_handover:
+            set_thread_status(page_id, sender_id, "paused")
+            notify_admin(
+                f"🔔 ลูกค้าขอคุยแอดมิน / ปิดการขาย!\n"
+                f"💬 ข้อความล่าสุด: {text}\n"
+                f"👤 Sender ID: {sender_id}\n"
+                f"👉 เปิดแชต: https://business.facebook.com/latest/inbox/all"
+            )
     except Exception as e:
         print(f"Gemini Inbox Error: {e}")
 
-# ==========================================
+# ====================================
 # 5. Webhook Endpoints
-# ==========================================
-@app.get("/")
+# ====================================
+@app.api_route("/", methods=["GET", "HEAD"])
 def health_check():
     return {"status": "ok", "service": "Smart AutoChat (Comment + Inbox)"}
 

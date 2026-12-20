@@ -236,7 +236,7 @@ def process_inbox_message(page_id: str, sender_id: str, user_text: str):
             set_thread_status(page_id, sender_id, "paused")
             notify_admin(
                 f"🔔 ลูกค้าขอคุยแอดมิน / ปิดการขาย!\n"
-                f"💬 ข้อความล่าสุด: {text}\n"
+                f"💬 ข้อความล่าสุด: {user_text}\n"
                 f"👤 Sender ID: {sender_id}\n"
                 f"👉 เปิดแชต: https://business.facebook.com/latest/inbox/all"
             )

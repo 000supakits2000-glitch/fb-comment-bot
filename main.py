@@ -154,6 +154,7 @@ def process_inbox_message(page_id: str, sender_id: str, user_text: str):
 
     # 1) บันทึกข้อความของลูกค้าลง Supabase
     save_chat_message(page_id, sender_id, "user", user_text)
+    print(f"[STEP 1] saved user message: {user_text}")
 
     # 2) เช็กว่าห้องนี้ถูกพักให้แอดมินคุยเองอยู่หรือไม่
     if is_thread_paused(page_id, sender_id):
@@ -189,7 +190,7 @@ def process_inbox_message(page_id: str, sender_id: str, user_text: str):
     for row in history:
         role = "user" if row["role"] == "user" else "model"
         contents.append(types.Content(role=role, parts=[types.Part.from_text(text=row["message"])]))
-
+    print(f"[STEP 2] calling Gemini with {len(contents)} messages...")
     try:
         resp = ai_client.models.generate_content(
             model="gemini-2.5-flash",
@@ -201,6 +202,7 @@ def process_inbox_message(page_id: str, sender_id: str, user_text: str):
         )
         reply = (resp.text or "").strip()
         if reply:
+            print(f"[STEP 3] AI reply: {reply}")
             send_fb_message(page_id, sender_id, reply)
             save_chat_message(page_id, sender_id, "model", reply)
     except Exception as e:

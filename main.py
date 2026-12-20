@@ -193,7 +193,7 @@ def process_inbox_message(page_id: str, sender_id: str, user_text: str):
     print(f"[STEP 2] calling Gemini with {len(contents)} messages...")
     try:
         resp = ai_client.models.generate_content(
-            model="gemini-3.6-flash-lite",
+            model="gemini-3.8-flash",
             contents=contents,
             config=types.GenerateContentConfig(
                 system_instruction=system_instruction,

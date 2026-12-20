@@ -281,9 +281,22 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks):
                 sender_id = event.get("sender", {}).get("id")
                 message = event.get("message", {})
 
-                # ข้ามข้อความที่เพจส่งออกเอง (is_echo)
-                if message.get("is_echo") or not sender_id or sender_id == page_id:
-                    continue
+                # ดักคำสั่งลับจากแอดมิน (message_echoes)
+            if message.get("is_echo"):
+                customer_id = event.get("recipient", {}).get("id")
+                admin_text = (message.get("text") or "").strip().lower()
+                if customer_id and admin_text == "/bot":
+                    set_thread_status(page_id, customer_id, "active")
+                    notify_admin(f"✅ ปลุกบอทกลับมาทำงานแล้ว!\n👤 ลูกค้า ID: {customer_id}")
+                    print(f"[ADMIN CMD] Resumed bot for {customer_id}")
+                elif customer_id and admin_text == "/pause":
+                    set_thread_status(page_id, customer_id, "paused")
+                    notify_admin(f"⏸️ สั่งพักบอทชั่วคราวแล้ว\n👤 ลูกค้า ID: {customer_id}")
+                    print(f"[ADMIN CMD] Paused bot for {customer_id}")
+                continue
+
+            if not sender_id or sender_id == page_id:
+                continue
 
                 if "text" in message:
                     user_text = message["text"].strip()

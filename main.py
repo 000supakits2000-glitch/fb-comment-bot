@@ -244,6 +244,92 @@ def process_inbox_message(page_id: str, sender_id: str, user_text: str):
     except Exception as e:
         print(f"Gemini Inbox Error: {e}")
 
+# ==========================================
+# 4.5 ตรรกะหลักในการประมวลผลและตอบคอมเมนต์ (Feed)
+# ==========================================
+def get_post_caption(post_id: str, token: str) -> str:
+    if not post_id or not token:
+        return ""
+    url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{post_id}?fields=message&access_token={token}"
+    try:
+        r = requests.get(url, timeout=10)
+        if r.status_code == 200:
+            return r.json().get("message", "")
+    except Exception as e:
+        print(f"[COMMENT] Get post caption error: {e}")
+    return ""
+
+def process_comment_event(page_id: str, value: dict):
+    if value.get("item") != "comment" or value.get("verb") != "add":
+        return
+
+    comment_id = value.get("comment_id")
+    post_id = value.get("post_id")
+    sender = value.get("from", {})
+    sender_id = sender.get("id")
+    sender_name = sender.get("name", "ลูกค้า")
+    comment_text = (value.get("message") or "").strip()
+
+    # ข้ามถ้าเป็นคอมเมนต์ของเพจเอง หรือไม่มีข้อความ
+    if not comment_id or not comment_text or sender_id == page_id:
+        return
+
+    token = PAGES_CONFIG.get(page_id)
+    if not token:
+        print(f"[COMMENT] ไม่พบ Token ใน PAGES_CONFIG สำหรับ page_id={page_id}")
+        return
+
+    if not ai_client:
+        print("[COMMENT] ไม่พบ GEMINI_API_KEY")
+        return
+
+    print(f"[COMMENT] ได้รับคอมเมนต์จาก {sender_name} (page={page_id}): {comment_text}")
+
+    # ดึงแคปชันโพสต์มาให้ AI อ่านบริบท
+    post_caption = get_post_caption(post_id, token)
+
+    system_instruction = (
+        "คุณคือแอดมินเพจ Facebook ที่สุภาพ เป็นกันเอง พูดจาเป็นธรรมชาติเหมือนคนจริง "
+        "ตอบคอมเมนต์สั้นกระชับ 1-2 ประโยค ตรงบริบทโพสต์และคอมเมนต์ "
+        "ห้ามใช้ Markdown เช่น ** หรือ #"
+    )
+    prompt = f"เนื้อหาโพสต์: {post_caption or '(ไม่มีข้อความ)'}\nคอมเมนต์จาก {sender_name}: {comment_text}\n\nกรุณาตอบกลับคอมเมนต์นี้:"
+
+    try:
+        resp = ai_client.models.generate_content(
+            model="gemini-3.8-flash",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                temperature=0.5,
+            ),
+        )
+        reply = (resp.text or "").strip().replace("**", "")
+        if not reply:
+            return
+
+        # 1) กดถูกใจคอมเมนต์
+        requests.post(
+            f"https://graph.facebook.com/{GRAPH_API_VERSION}/{comment_id}/likes",
+            params={"access_token": token},
+            timeout=10,
+        )
+
+        # 2) ตอบกลับคอมเมนต์
+        r = requests.post(
+            f"https://graph.facebook.com/{GRAPH_API_VERSION}/{comment_id}/comments",
+            params={"access_token": token},
+            json={"message": reply},
+            timeout=15,
+        )
+        if r.status_code == 200:
+            print(f"[COMMENT] ตอบกลับสำเร็จ: {reply}")
+        else:
+            print(f"[COMMENT] ตอบกลับไม่สำเร็จ: {r.status_code} {r.text}")
+
+    except Exception as e:
+        print(f"[COMMENT] Gemini/Reply Error: {e}")
+
 # ====================================
 # 5. Webhook Endpoints
 # ====================================
@@ -324,8 +410,8 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks):
             # --- ส่วนที่ 2: จัดการคอมเมนต์ (feed) เดิมของคุณสามารถวางต่อตรงนี้ได้ ---
             for change in entry.get("changes", []):
                 if change.get("field") == "feed":
-                    # โค้ดจัดการคอมเมนต์เดิม
-                    pass
+                    value = change.get("value", {})
+                    background_tasks.add_task(process_comment_event, page_id, value)
 
     return {"status": "received"}
 

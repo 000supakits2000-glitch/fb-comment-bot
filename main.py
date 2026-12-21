@@ -281,19 +281,32 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks):
                 sender_id = event.get("sender", {}).get("id")
                 message = event.get("message", {})
 
-                # ดักคำสั่งลับจากแอดมิน (message_echoes)
-            if message.get("is_echo"):
-                customer_id = event.get("recipient", {}).get("id")
-                admin_text = (message.get("text") or "").strip().lower()
-                if customer_id and admin_text == "/bot":
-                    set_thread_status(page_id, customer_id, "active")
-                    notify_admin(f"✅ ปลุกบอทกลับมาทำงานแล้ว!\n👤 ลูกค้า ID: {customer_id}")
-                    print(f"[ADMIN CMD] Resumed bot for {customer_id}")
-                elif customer_id and admin_text == "/pause":
-                    set_thread_status(page_id, customer_id, "paused")
-                    notify_admin(f"⏸️ สั่งพักบอทชั่วคราวแล้ว\n👤 ลูกค้า ID: {customer_id}")
-                    print(f"[ADMIN CMD] Paused bot for {customer_id}")
-                continue
+                    # ดักข้อความฝั่งเพจ (message_echoes)
+                if message.get("is_echo"):
+                    # ถ้ามี app_id แปลว่าบอทเป็นคนส่งเอง -> ข้ามไปเลย
+                    if message.get("app_id"):
+                        continue
+    
+                    customer_id = event.get("recipient", {}).get("id")
+                    admin_text = (message.get("text") or "").strip()
+    
+                    if not customer_id:
+                        continue
+    
+                    # 1) ถ้าแอดมินพิมพ์ประโยคปิดท้ายสุภาพ (หรือ /bot) -> ปลุกบอทกลับมาทำงาน
+                    resume_triggers = ["ยินดีให้บริการครับ 🙏", "ขอบคุณที่ใช้บริการครับ 🙏", "/bot"]
+                    if any(t in admin_text for t in resume_triggers):
+                        set_thread_status(page_id, customer_id, "active")
+                        notify_admin(f"✅ ปลุกบอทกลับมาทำงานแล้ว!\n👤 ลูกค้า ID: {customer_id}")
+                        print(f"[ADMIN CMD] Resumed bot for {customer_id}")
+    
+                    # 2) ถ้าแอดมินพิมพ์ข้อความอื่นๆ เอง -> สั่งพักบอทหลีกทางอัตโนมัติ (แจ้งเตือนแค่ครั้งแรก)
+                    else:
+                        if not is_thread_paused(page_id, customer_id):
+                            set_thread_status(page_id, customer_id, "paused")
+                            notify_admin(f"⏸️ แอดมินเข้าตอบเอง บอทหลีกทางให้แล้ว\n👤 ลูกค้า ID: {customer_id}")
+                            print(f"[ADMIN AUTO-PAUSE] Paused bot for {customer_id}")
+                    continue
 
             if not sender_id or sender_id == page_id:
                 continue

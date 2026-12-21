@@ -6,6 +6,7 @@ import requests
 from fastapi import FastAPI, Request, Response, BackgroundTasks
 from google import genai
 from google.genai import types
+from fastapi.responses import HTMLResponse
 
 app = FastAPI()
 
@@ -327,3 +328,57 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks):
                     pass
 
     return {"status": "received"}
+
+@app.get("/privacy", response_class=HTMLResponse)
+async def privacy_policy():
+    return """
+    <!DOCTYPE html>
+    <html lang="th">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Privacy Policy - Smart AutoChat</title>
+        <style>body{font-family:sans-serif;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.7;color:#222;}</style>
+    </head>
+    <body>
+        <h1>Privacy Policy (นโยบายความเป็นส่วนตัว) - Smart AutoChat</h1>
+        <p><strong>Effective Date:</strong> December 2026</p>
+        <p>Smart AutoChat provides an AI-powered automated customer support assistant for Facebook Pages.</p>
+        <h2>1. Information We Collect</h2>
+        <p>When you interact with a connected Facebook Page via Messenger or post comments, we process your Page-Scoped User ID (PSID) and message/comment text solely to generate relevant automated replies.</p>
+        <h2>2. How We Use Information</h2>
+        <ul>
+            <li>To respond automatically to customer inquiries on Messenger and Page comments.</li>
+            <li>To maintain conversation context and hand over conversations to human Page admins when requested.</li>
+        </ul>
+        <p>We do not sell, rent, or share user data with third parties for marketing purposes.</p>
+        <h2>3. Data Retention & Deletion</h2>
+        <p>Conversation logs are stored securely only as long as needed to provide the service. Users may request deletion of their data at any time via our <a href="/data-deletion">Data Deletion page</a>.</p>
+        <h2>4. Contact Us</h2>
+        <p>For privacy questions, please contact us via Facebook Page: <strong>Smart AutoChat</strong> or email: <strong>your-email@gmail.com</strong></p>
+    </body>
+    </html>
+    """
+
+@app.get("/data-deletion", response_class=HTMLResponse)
+async def data_deletion():
+    return """
+    <!DOCTYPE html>
+    <html lang="th">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>User Data Deletion - Smart AutoChat</title>
+        <style>body{font-family:sans-serif;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.7;color:#222;}</style>
+    </head>
+    <body>
+        <h1>User Data Deletion Instructions (วิธีขอลบข้อมูลผู้ใช้)</h1>
+        <p>If you wish to delete your conversation data collected by <strong>Smart AutoChat</strong>, please follow one of these methods:</p>
+        <ol>
+            <li>Send a direct message saying <strong>"ขอลบข้อมูล / Delete my data"</strong> to our Facebook Page (<strong>Smart AutoChat</strong>).</li>
+            <li>Or email us at <strong>your-email@gmail.com</strong> with your Facebook name or Page-Scoped ID.</li>
+        </ol>
+        <p>We will permanently delete all associated chat logs and thread records from our database within 7 business days.</p>
+    </body>
+    </html>
+    """

@@ -1,4 +1,5 @@
 import os
+import time
 import json
 import hmac
 import hashlib
@@ -38,11 +39,36 @@ PAGE_PERSONAS = {
 ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 GRAPH_API_VERSION = "v22.0"
 
+# ลำดับโมเดลสำรอง (กัน Error 503 UNAVAILABLE)
+FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.8-flash"]
+
 # คำสั่งหรือคีย์เวิร์ดที่ทำให้บอทหยุดตอบเพื่อให้แอดมินคุยเอง
 HANDOVER_KEYWORDS = [
     "คุยกับแอดมิน", "คุยกับคน", "ขอคุยกับเจ้าหน้าที่",
     "ส่งสลิป", "โอนแล้ว", "แจ้งโอน", "แนบสลิป", "投诉", "ร้องเรียน"
 ]
+
+def generate_ai_reply(contents, system_instruction: str, temperature: float = 0.5) -> str:
+    if not ai_client:
+        return ""
+    for model_name in FALLBACK_MODELS:
+        try:
+            resp = ai_client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    temperature=temperature,
+                ),
+            )
+            text = (resp.text or "").strip().replace("**", "")
+            if text:
+                print(f"[AI] ตอบสำเร็จด้วยโมเดล: {model_name}")
+                return text
+        except Exception as e:
+            print(f"[AI] โมเดล {model_name} ล้มเหลว: {e}")
+            time.sleep(1)
+    return ""
 
 # ==========================================
 # 2. ฟังก์ชันจัดการ Supabase (REST API ตรง ไม่ต้องลงไลบรารีเพิ่ม)
@@ -216,15 +242,7 @@ def process_inbox_message(page_id: str, sender_id: str, user_text: str):
         contents.append(types.Content(role=role, parts=[types.Part.from_text(text=row["message"])]))
     print(f"[STEP 2] calling Gemini with {len(contents)} messages...")
     try:
-        resp = ai_client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                temperature=0.4,
-            ),
-        )
-        reply = (resp.text or "").strip().replace("**", "")
+        reply = generate_ai_reply(contents, system_instruction, temperature=0.4)
         need_handover = "[HANDOVER]" in reply
         reply = reply.replace("[HANDOVER]", "").strip()
 
@@ -296,16 +314,9 @@ def process_comment_event(page_id: str, value: dict):
     prompt = f"เนื้อหาโพสต์: {post_caption or '(ไม่มีข้อความ)'}\nคอมเมนต์จาก {sender_name}: {comment_text}\n\nกรุณาตอบกลับคอมเมนต์นี้:"
 
     try:
-        resp = ai_client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                temperature=0.5,
-            ),
-        )
-        reply = (resp.text or "").strip().replace("**", "")
+        reply = generate_ai_reply(prompt, system_instruction, temperature=0.5)
         if not reply:
+            print("[COMMENT] AI ไม่สามารถสร้างคำตอบได้ (ทุกโมเดลล้มเหลว)")
             return
 
         # 1) กดถูกใจคอมเมนต์
@@ -407,7 +418,7 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks):
                         process_inbox_message, page_id, sender_id, "ส่งสลิป/รูปภาพแนบมา"
                     )
 
-            # --- ส่วนที่ 2: จัดการคอมเมนต์ (feed) เดิมของคุณสามารถวางต่อตรงนี้ได้ ---
+            # --- ส่วนที่ 2: จัดการคอมเมนต์ (feed) ---
             for change in entry.get("changes", []):
                 if change.get("field") == "feed":
                     value = change.get("value", {})
